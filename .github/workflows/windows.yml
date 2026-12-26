@@ -1,0 +1,68 @@
+name: RPDF Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Locate Inno Setup 6
+        shell: pwsh
+        run: |
+          $dir = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) 'Inno Setup 6'
+          $compiler = Join-Path $dir 'ISCC.exe'
+          if (!(Test-Path $compiler) -or (Get-Item $compiler).VersionInfo.FileVersionRaw -lt [version]'6.3.0') {
+            choco install innosetup -y --no-progress --version=6.4.0 --allow-downgrade
+            if ($LASTEXITCODE) { throw 'Inno Setup installation failed' }
+          }
+          if (!(Test-Path "$dir\Languages\Russian.isl")) { throw 'Russian.isl is missing' }
+
+      - name: Test page layout and print geometry
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /std:c++17 /utf-8 Tests.cpp /Fe:Tests.exe
+          if errorlevel 1 exit /b 1
+          Tests.exe
+
+      - name: Build viewer and installer
+        shell: cmd
+        run: call Build-Setup.cmd --batch
+
+      - name: Check installation and removal on the disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:LOCALAPPDATA\Programs\RPDF\RPDF.exe"
+          $key = 'HKCU:\Software\Classes\RPDF.Document\shell\open\command'
+          $argsList = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+          $setup = Start-Process .\dist\RPDF-Setup-x64.exe -ArgumentList $argsList -Wait -PassThru
+          if ($setup.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Installation failed' }
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash .\bin\Release\RPDF.exe).Hash) { throw 'Wrong installed binary' }
+          if ((Get-Item $key).GetValue('') -ne ('"' + $exe + '" "%1"')) { throw 'Invalid open command' }
+          $uninstaller = Join-Path (Split-Path $exe) 'unins000.exe'
+          $remove = Start-Process $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path $key)) { throw 'Uninstall failed' }
+
+      - name: Package release files
+        shell: pwsh
+        run: Copy-Item .\bin\Release\RPDF.exe .\dist\RPDF.exe
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: RPDF-Windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
