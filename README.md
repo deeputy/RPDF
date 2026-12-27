@@ -2,7 +2,7 @@
 
 Простая программа для просмотра и печати PDF в Windows 10 и 11 (64-разрядные версии). Работает без интернета.
 
-## [Скачать RPDF Viewer для Windows](https://github.com/deeputy/RPDF/releases/download/v1.9.4/RPDF-Setup-x64.exe)
+## [Скачать RPDF Viewer для Windows](https://github.com/deeputy/RPDF/releases/download/v1.9.5/RPDF-Setup-x64.exe)
 
 Откройте скачанный файл и нажмите **«Установить»**.
 
