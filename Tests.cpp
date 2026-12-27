@@ -5,12 +5,11 @@
 int main(){
     using input::Wheel;
     using input::wheel;
-    assert(wheel(false,false,false,false,false)==Wheel::zoom);
-    assert(wheel(false,false,true,false,false)==Wheel::vertical);
-    assert(wheel(false,false,false,true,false)==Wheel::vertical);
-    assert(wheel(false,true,false,false,false)==Wheel::vertical);
-    assert(wheel(false,true,false,false,true)==Wheel::zoom);
-    assert(wheel(true,true,false,false,false)==Wheel::horizontal);
+    assert(wheel(false,false,false,false)==Wheel::vertical);
+    assert(wheel(false,true,false,false)==Wheel::zoom);
+    assert(wheel(false,false,true,false)==Wheel::zoom);
+    assert(wheel(false,false,false,true)==Wheel::zoom);
+    assert(wheel(true,true,true,true)==Wheel::horizontal);
     Layout touch;
     touch.assign({{2000,2000}});
     touch.pan(-300,-400);

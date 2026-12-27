@@ -17,8 +17,6 @@
 
 namespace {
 input::Gesture gesture;
-constexpr UINT wheelCommand=0x1A10;
-bool wheelScroll=false;
 constexpr UINT aboutCommand=0x1A00;
 void showAbout(HWND hwnd){
     MSGBOXPARAMSW box{};
@@ -187,25 +185,40 @@ void toolbar(){
             buttons.push_back({{left,px(10),left+px(width),bar-px(10)},text,id});
             left+=px(width+4);
         };
-        add(Open,90,L"Открыть");
-        if(!g_documentView.pages.empty()){
-            left+=px(10);
-            add(Prev,32,L"‹");
-            add(Counter,w<px(630)?76:104,std::to_wstring(current()+1)+L" / "+std::to_wstring(g_documentView.pages.size()));
-            add(Next,32,L"›");
-            left+=px(10);
-            add(Minus,32,L"−");
-            add(Actual,68,std::to_wstring(int(std::round(100*g_documentView.zoom/g_documentView.dpi)))+L"%");
-            add(Plus,32,L"+");
-            left+=px(10);
-            const int f11Left=w-px(12)-px(50);
-            const int printLeft=f11Left-px(4)-px(86);
-            if(left+px(112)<=printLeft) add(Width,108,L"По ширине");
-            if(left+px(90)<=printLeft) add(Whole,86,L"Целиком");
-            left=printLeft;
-            add(PrintFile,86,printing?L"Отмена":L"Печать");
-            left=f11Left;
-            add(Fullscreen,50,L"F11");
+        if(g_documentView.pages.empty()){
+            add(Open,90,L"Открыть");
+        }else{
+            // Leave all controls visible at the minimum window width.
+            const bool compact=w<px(710);
+            left=0;
+            add(Prev,compact?28:32,L"‹");
+            const auto pageCount=std::to_wstring(g_documentView.pages.size());
+            const auto pageCounter=std::to_wstring(current()+1)+L" / "+pageCount;
+            // Keep the arrows steady while paging by reserving room for the largest number.
+            const auto widestCounter=std::wstring(pageCount.size(),L'0')+L" / "+std::wstring(pageCount.size(),L'0');
+            SIZE counterSize{};
+            const auto oldFont=SelectObject(canvas,normal);
+            GetTextExtentPoint32W(canvas,widestCounter.c_str(),int(widestCounter.size()),&counterSize);
+            SelectObject(canvas,oldFont);
+            const int counterWidth=std::max(28,int(std::ceil(counterSize.cx/g_documentView.dpi))+6);
+            add(Counter,counterWidth,pageCounter);
+            add(Next,compact?28:32,L"›");
+            left+=px(8);
+            add(Minus,compact?28:32,L"−");
+            add(Actual,compact?60:68,std::to_wstring(int(std::round(100*g_documentView.zoom/g_documentView.dpi)))+L"%");
+            add(Plus,compact?28:32,L"+");
+            left+=px(8);
+            add(Width,compact?92:108,L"По ширине");
+            add(Whole,compact?72:86,L"Целиком");
+            const int divider=left+px(5);
+            left+=px(16);
+            add(PrintFile,compact?72:86,printing?L"Отмена":L"Печать");
+            // add(Fullscreen,compact?42:50,L"F11");
+
+            const int offset=(w-buttons.back().box.right)/2;
+            for(auto& button:buttons) OffsetRect(&button.box,offset,0);
+            const int line=offset+divider;
+            fill({line,px(16),line+std::max(1,px(1)),bar-px(16)},RGB(52,59,75));
         }
     }
     if(g_documentView.pages.empty()){
@@ -428,25 +441,13 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     switch(msg){
     case WM_SYSCOMMAND:
-        if((wp & 0xFFF0)==wheelCommand){
-            wheelScroll=!wheelScroll;
-            CheckMenuItem(GetSystemMenu(hwnd,FALSE),wheelCommand,MF_BYCOMMAND|(wheelScroll?MF_CHECKED:MF_UNCHECKED));
-            DWORD flag=wheelScroll?1:0;
-            RegSetKeyValueW(HKEY_CURRENT_USER,windowState::key,L"WheelScroll",REG_DWORD,&flag,sizeof(flag));
-            return 0;
-        }
         if((wp & 0xFFF0)==aboutCommand){showAbout(hwnd);return 0;}
         break;
     case WM_CREATE:
         window=hwnd;
         configureGestures(hwnd);
         if(HMENU menu=GetSystemMenu(hwnd,FALSE)){
-            DWORD flag=0,size=sizeof(flag);
-            wheelScroll=RegGetValueW(HKEY_CURRENT_USER,windowState::key,L"WheelScroll",
-                RRF_RT_REG_DWORD,nullptr,&flag,&size)==ERROR_SUCCESS && flag==1;
             AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-            AppendMenuW(menu,MF_STRING|(wheelScroll?MF_CHECKED:MF_UNCHECKED),wheelCommand,
-                        L"Колесо прокручивает, Ctrl + колесо меняет масштаб");
             AppendMenuW(menu,MF_STRING,aboutCommand,L"О программе…");
         }
         DragAcceptFiles(hwnd,TRUE);
@@ -505,8 +506,8 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         INPUT_MESSAGE_SOURCE source{};
         const bool pad=GetCurrentInputMessageSource(&source) && source.deviceType==IMDT_TOUCHPAD;
         const auto keys=GET_KEYSTATE_WPARAM(wp);
-        const auto mode=input::wheel(msg==WM_MOUSEHWHEEL,pad || wheelScroll,
-            (keys&MK_RBUTTON)!=0,(keys&MK_SHIFT)!=0,(keys&MK_CONTROL)!=0);
+        const auto mode=input::wheel(msg==WM_MOUSEHWHEEL,(keys&MK_SHIFT)!=0,
+            (keys&MK_LBUTTON)!=0,pad && (keys&MK_CONTROL)!=0);
         const double n=GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA);
         if(mode==input::Wheel::zoom){
             ScreenToClient(hwnd,&pt);

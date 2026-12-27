@@ -4,10 +4,10 @@
 namespace input {
 enum class Wheel { zoom, vertical, horizontal };
 
-inline Wheel wheel(bool horizontal, bool touchpad, bool right, bool shift, bool ctrl){
+inline Wheel wheel(bool horizontal, bool shift, bool leftButton, bool touchpadPinch){
     if(horizontal) return Wheel::horizontal;
-    if(right || shift || (touchpad && !ctrl)) return Wheel::vertical;
-    return Wheel::zoom;
+    if(shift || leftButton || touchpadPinch) return Wheel::zoom;
+    return Wheel::vertical;
 }
 
 struct Gesture {
