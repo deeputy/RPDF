@@ -13,8 +13,12 @@
 #include "Association.h"
 #include "Version.h"
 #include "WindowState.h"
+#include "Input.h"
 
 namespace {
+input::Gesture gesture;
+constexpr UINT wheelCommand=0x1A10;
+bool wheelScroll=false;
 constexpr UINT aboutCommand=0x1A00;
 void showAbout(HWND hwnd){
     MSGBOXPARAMSW box{};
@@ -22,7 +26,7 @@ void showAbout(HWND hwnd){
     box.hwndOwner=hwnd;
     box.hInstance=GetModuleHandleW(nullptr);
     box.lpszCaption=L"О программе";
-    box.lpszText=L"RPDF " RPDF_WIDE(RPDF_VERSION) L"  (x64)\n"
+    box.lpszText=L"RPDF Viewer " RPDF_WIDE(RPDF_VERSION) L"  (x64)\n"
                  L"Просмотр и печать PDF\n\n"
                  L"Ryabov Development\nhttps://ryabov.bz";
     box.dwStyle=MB_OK | MB_USERICON;
@@ -101,10 +105,11 @@ void pill(RECT r,COLORREF c){
     SelectObject(canvas,b); SelectObject(canvas,p);
 }
 void openFile(const std::wstring& path){
+    gesture.reset();
     if(printing || choosingPrinter) return;
     std::error_code ec;
     auto file=std::filesystem::absolute(path,ec);
-    if(ec){MessageBoxW(window,L"Ошибка пути.",L"RPDF",MB_OK);return;}
+    if(ec){MessageBoxW(window,L"Ошибка пути.",L"RPDF Viewer",MB_OK);return;}
     name=file.filename().wstring();
     SetWindowTextW(window,name.c_str());
     view.assign({});
@@ -205,7 +210,7 @@ void toolbar(){
         }
     }
     if(view.pages.empty()){
-        label({0,mid-px(85),w,mid-px(30)},L"RPDF",RGB(255,255,255),true);
+        label({0,mid-px(85),w,mid-px(30)},L"RPDF Viewer",RGB(255,255,255),true);
         int cx=w/2;
         fill({cx-px(36),mid-px(31),cx-px(12),mid-px(28)},RGB(255,51,102));
         fill({cx-px(12),mid-px(31),cx+px(12),mid-px(28)},RGB(102,51,153));
@@ -314,16 +319,65 @@ void receive(){
     }
     refresh();
 }
+void configureGestures(HWND hwnd){
+    GESTURECONFIG config[]={
+        {GID_ZOOM,GC_ZOOM,0},
+        {GID_PAN,GC_PAN | GC_PAN_WITH_SINGLE_FINGER_VERTICALLY |
+            GC_PAN_WITH_SINGLE_FINGER_HORIZONTALLY | GC_PAN_WITH_INERTIA,GC_PAN_WITH_GUTTER},
+        {GID_ROTATE,0,GC_ROTATE}
+    };
+    SetGestureConfig(hwnd,0,ARRAYSIZE(config),config,sizeof(GESTURECONFIG));
+}
+
+bool handleGesture(HWND hwnd,HGESTUREINFO handle){
+    GESTUREINFO info{};
+    info.cbSize=sizeof(info);
+    if(!GetGestureInfo(handle,&info)) return false;
+    if(info.dwID==GID_BEGIN || info.dwID==GID_END){
+        gesture.reset();
+        return false; // DefWindowProc owns unhandled gesture handles.
+    }
+    if(view.pages.empty() || (info.dwID!=GID_PAN && info.dwID!=GID_ZOOM)) return false;
+    POINT pt{info.ptsLocation.x,info.ptsLocation.y};
+    ScreenToClient(hwnd,&pt);
+    if(dragging){
+        dragging=false;
+        if(GetCapture()==hwnd) ReleaseCapture();
+    }
+    auto kind=info.dwID==GID_PAN?input::Gesture::Kind::pan:input::Gesture::Kind::pinch;
+    if(gesture.update(view,kind,pt.x,pt.y-bar,double(static_cast<DWORD>(info.ullArguments)),
+                      (info.dwFlags&GF_BEGIN)!=0,(info.dwFlags&GF_END)!=0)){
+        changing=true;
+        SetTimer(hwnd,1,95,nullptr);
+    }
+    CloseGestureInfoHandle(handle);
+    refresh();
+    return true;
+}
+
 LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
     switch(msg){
     case WM_SYSCOMMAND:
+        if((wp & 0xFFF0)==wheelCommand){
+            wheelScroll=!wheelScroll;
+            CheckMenuItem(GetSystemMenu(hwnd,FALSE),wheelCommand,MF_BYCOMMAND|(wheelScroll?MF_CHECKED:MF_UNCHECKED));
+            DWORD flag=wheelScroll?1:0;
+            RegSetKeyValueW(HKEY_CURRENT_USER,windowState::key,L"WheelScroll",REG_DWORD,&flag,sizeof(flag));
+            return 0;
+        }
         if((wp & 0xFFF0)==aboutCommand){showAbout(hwnd);return 0;}
         break;
     case WM_CREATE:
         window=hwnd;
+        configureGestures(hwnd);
         if(HMENU menu=GetSystemMenu(hwnd,FALSE)){
+            DWORD flag=0,size=sizeof(flag);
+            wheelScroll=RegGetValueW(HKEY_CURRENT_USER,windowState::key,L"WheelScroll",
+                RRF_RT_REG_DWORD,nullptr,&flag,&size)==ERROR_SUCCESS && flag==1;
             AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            AppendMenuW(menu,MF_STRING|(wheelScroll?MF_CHECKED:MF_UNCHECKED),wheelCommand,
+                        L"Колесо прокручивает, Ctrl + колесо меняет масштаб");
             AppendMenuW(menu,MF_STRING,aboutCommand,L"О программе…");
         }
         DragAcceptFiles(hwnd,TRUE);
@@ -360,14 +414,14 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         printing=false;
         SetWindowTextW(hwnd,name.c_str());
         refresh();
-        if(!wp && !lp) MessageBoxW(hwnd,L"Не удалось завершить печать. Проверьте очередь принтера.",L"RPDF",MB_ICONERROR);
+        if(!wp && !lp) MessageBoxW(hwnd,L"Не удалось завершить печать. Проверьте очередь принтера.",L"RPDF Viewer",MB_ICONERROR);
         return 0;
     case WM_ENDSESSION:
         if(wp) windowState::save(hwnd,full?&placement:nullptr,wasMaximized);
         return 0;
     case WM_CLOSE:
         if(printing){
-            if(MessageBoxW(hwnd,L"Отменить печать и закрыть RPDF?",L"RPDF",MB_YESNO|MB_ICONQUESTION)!=IDYES) return 0;
+            if(MessageBoxW(hwnd,L"Отменить печать и закрыть RPDF Viewer?",L"RPDF Viewer",MB_YESNO|MB_ICONQUESTION)!=IDYES) return 0;
             renderer.cancelPrint();
         }
         windowState::save(hwnd,full?&placement:nullptr,wasMaximized);
@@ -375,11 +429,26 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case ready: receive();return 0;
     case WM_TIMER:
         KillTimer(hwnd,1); changing=false;refresh();return 0;
-    case WM_MOUSEWHEEL:{
-        ScreenToClient(hwnd,&pt);
-        double n=GET_WHEEL_DELTA_WPARAM(wp)/120.;
-        if(GET_KEYSTATE_WPARAM(wp)&MK_SHIFT){ view.pan(0,n*px(110));refresh(); }
-        else zoom(view.zoom*std::pow(1.15,n),pt.x,std::max(0L,pt.y-bar));
+    case WM_GESTURE:
+        if(handleGesture(hwnd,reinterpret_cast<HGESTUREINFO>(lp))) return 0;
+        break;
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:{
+        if(view.pages.empty()) return 0;
+        INPUT_MESSAGE_SOURCE source{};
+        const bool pad=GetCurrentInputMessageSource(&source) && source.deviceType==IMDT_TOUCHPAD;
+        const auto keys=GET_KEYSTATE_WPARAM(wp);
+        const auto mode=input::wheel(msg==WM_MOUSEHWHEEL,pad || wheelScroll,
+            (keys&MK_RBUTTON)!=0,(keys&MK_SHIFT)!=0,(keys&MK_CONTROL)!=0);
+        const double n=GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA);
+        if(mode==input::Wheel::zoom){
+            ScreenToClient(hwnd,&pt);
+            zoom(view.zoom*std::pow(1.15,n),pt.x,std::max(0L,pt.y-bar));
+        }else{
+            if(mode==input::Wheel::horizontal) view.pan(-n*px(110),0);
+            else view.pan(0,n*px(110));
+            refresh();
+        }
         return 0;
     }
     case WM_LBUTTONDBLCLK:
@@ -472,7 +541,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR commandLine,int show){
     cls.hIconSm=(HICON)LoadImageW(instance,MAKEINTRESOURCEW(103),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED);
     if(!RegisterClassExW(&cls)) return 1;
-    HWND hwnd=CreateWindowExW(0,cls.lpszClassName,L"RPDF",WS_OVERLAPPEDWINDOW,
+    HWND hwnd=CreateWindowExW(0,cls.lpszClassName,L"RPDF Viewer",WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,CW_USEDEFAULT,1100,820,nullptr,nullptr,instance,nullptr);
     if(!hwnd) return 2;
     int count=0;

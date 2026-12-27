@@ -12,3 +12,8 @@ Release/
 *.exe
 *.log
 *.VC.db
+nppBackup/
+*.bak
+*.pfx
+*.p12
+*.key

@@ -1,7 +1,36 @@
+#include "Input.h"
 #include "Layout.h"
 #include <cassert>
 #include <iostream>
 int main(){
+    using input::Wheel;
+    using input::wheel;
+    assert(wheel(false,false,false,false,false)==Wheel::zoom);
+    assert(wheel(false,false,true,false,false)==Wheel::vertical);
+    assert(wheel(false,false,false,true,false)==Wheel::vertical);
+    assert(wheel(false,true,false,false,false)==Wheel::vertical);
+    assert(wheel(false,true,false,false,true)==Wheel::zoom);
+    assert(wheel(true,true,false,false,false)==Wheel::horizontal);
+    Layout touch;
+    touch.assign({{2000,2000}});
+    touch.pan(-300,-400);
+    input::Gesture g;
+    using K=input::Gesture::Kind;
+    g.update(touch,K::pan,100,100,0,true,false);
+    g.update(touch,K::pan,120,70,0,false,true);
+    assert(touch.x==280 && touch.y==430);
+    g.update(touch,K::pinch,220,170,100,true,false);
+    assert(g.update(touch,K::pinch,250,180,200,false,false));
+    assert(touch.zoom==2 && touch.x==750 && touch.y==1020);
+    g.update(touch,K::pinch,220,170,100,false,true);
+    assert(touch.zoom==1 && touch.x==280 && touch.y==430);
+    g.update(touch,K::pinch,10,10,0,true,false);
+    assert(!g.update(touch,K::pinch,10,10,30,false,true));
+    assert(touch.zoom==1 && touch.x==280);
+    g.update(touch,K::pan,10,100,0,true,false);
+    g.reset();
+    g.update(touch,K::pan,30,200,0,false,true);
+    assert(touch.y==430);
     Layout l;
     assert(l.index(10)==-1);
     l.assign({{1200,1600},{900,1100},{1500,1000}});
@@ -40,5 +69,5 @@ int main(){
             assert(std::max(f.rasterW,f.rasterH)<=4500);
         }
     }
-    std::cout<<"Layout OK\n";
+    std::cout<<"Layout and input OK\n";
 }

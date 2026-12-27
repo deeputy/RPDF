@@ -22,7 +22,7 @@ inline std::unique_ptr<PrintTask> selectPrinter(HWND window,unsigned count,unsig
     if(d.hDevNames) GlobalFree(d.hDevNames);
     if(d.hDevMode) GlobalFree(d.hDevMode);
     if(FAILED(hr) || (d.dwResultAction==PD_RESULT_PRINT && !job->dc)){
-        MessageBoxW(window,L"Не удалось открыть принтер.",L"RPDF",MB_ICONERROR);
+        MessageBoxW(window,L"Не удалось открыть принтер.",L"RPDF Viewer",MB_ICONERROR);
         return {};
     }
     if(d.dwResultAction!=PD_RESULT_PRINT) return {};
@@ -32,7 +32,7 @@ inline std::unique_ptr<PrintTask> selectPrinter(HWND window,unsigned count,unsig
     else if(d.Flags & PD_PAGENUMS){
         job->first=range.nFromPage; job->last=range.nToPage;
         if(!d.nPageRanges || !job->first || job->first>job->last || job->last>count){
-            MessageBoxW(window,L"Проверьте диапазон страниц.",L"RPDF",MB_ICONWARNING);
+            MessageBoxW(window,L"Проверьте диапазон страниц.",L"RPDF Viewer",MB_ICONWARNING);
             return {};
         }
     }

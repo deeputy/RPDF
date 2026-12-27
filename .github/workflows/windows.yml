@@ -29,7 +29,7 @@ jobs:
           }
           if (!(Test-Path "$dir\Languages\Russian.isl")) { throw 'Russian.isl is missing' }
 
-      - name: Test page layout and print geometry
+      - name: Test scrolling, gestures, layout and print geometry
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
@@ -37,6 +37,15 @@ jobs:
           cl /nologo /EHsc /std:c++17 /utf-8 Tests.cpp /Fe:Tests.exe
           if errorlevel 1 exit /b 1
           Tests.exe
+
+      - name: Validate signing script syntax without accessing certificates
+        shell: pwsh
+        run: |
+          $parseErrors = $null
+          $tokens = $null
+          $path = (Resolve-Path .\Build-Signed.ps1).Path
+          [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 
       - name: Build viewer and installer
         shell: cmd

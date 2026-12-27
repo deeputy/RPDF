@@ -14,11 +14,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "Ryabov Development\0"
-            VALUE "FileDescription", "RPDF - PDF Viewer\0"
+            VALUE "FileDescription", "RPDF Viewer\0"
             VALUE "FileVersion", RPDF_VERSION
             VALUE "InternalName", "RPDF\0"
             VALUE "OriginalFilename", "RPDF.exe\0"
-            VALUE "ProductName", "RPDF\0"
+            VALUE "ProductName", "RPDF Viewer\0"
             VALUE "ProductVersion", RPDF_VERSION
         END
     END
