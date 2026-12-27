@@ -34,19 +34,19 @@ void showAbout(HWND hwnd){
     MessageBoxIndirectW(&box);
 }
 HWND window;
-Layout view;
+Layout g_documentView;
 Renderer renderer;
 unsigned generation=0;
 bool wasMaximized=false;
 bool printing=false,choosingPrinter=false;
-bool busy=false, loading=false, dragging=false, changing=false, full=false;
-POINT last{};
+bool busy=false, loading=false, dragging=false, full=false;
+POINT g_lastDragPoint{};
 WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
 std::wstring message, name;
 int bar=52, hover=-1;
 HFONT normal{},title{};
 HDC canvas{};
-HBITMAP buffer{},original{};
+HBITMAP g_backBitmap{},original{};
 struct Button { RECT box; std::wstring caption; int action; };
 std::vector<Button> buttons;
 enum {Open,PrintFile,Prev,Next,Minus,Actual,Plus,Width,Whole,Fullscreen,Counter};
@@ -57,25 +57,25 @@ size_t bytes=0;
 unsigned long long frame=0;
 constexpr size_t budget=128*1024*1024;
 
-int px(double n){return int(std::round(n*view.dpi));}
+int px(double n){return int(std::round(n*g_documentView.dpi));}
 void refresh(){InvalidateRect(window,nullptr,FALSE);}
-int current(){return view.index(view.vh/2);}
+int current(){return g_documentView.index(g_documentView.vh/2);}
 void resize(){
     RECT rc{};
     GetClientRect(window,&rc);
-    view.dpi=GetDpiForWindow(window)/96.;
+    g_documentView.dpi=GetDpiForWindow(window)/96.;
     bar=full?0:px(54);
-    view.vw=std::max(1L,rc.right);
-    view.vh=std::max(1L,rc.bottom-bar);
-    view.constrain();
-    if(buffer){
+    g_documentView.vw=std::max(1L,rc.right);
+    g_documentView.vh=std::max(1L,rc.bottom-bar);
+    g_documentView.constrain();
+    if(g_backBitmap){
         SelectObject(canvas,original);
-        DeleteObject(buffer);
+        DeleteObject(g_backBitmap);
     }
     HDC dc=GetDC(window);
     if(!canvas) canvas=CreateCompatibleDC(dc);
-    buffer=CreateCompatibleBitmap(dc,int(view.vw),int(view.vh)+bar);
-    original=(HBITMAP)SelectObject(canvas,buffer);
+    g_backBitmap=CreateCompatibleBitmap(dc,int(g_documentView.vw),int(g_documentView.vh)+bar);
+    original=(HBITMAP)SelectObject(canvas,g_backBitmap);
     ReleaseDC(window,dc);
     if(normal) DeleteObject(normal);
     if(title) DeleteObject(title);
@@ -112,7 +112,7 @@ void openFile(const std::wstring& path){
     if(ec){MessageBoxW(window,L"Ошибка пути.",L"RPDF Viewer",MB_OK);return;}
     name=file.filename().wstring();
     SetWindowTextW(window,name.c_str());
-    view.assign({});
+    g_documentView.assign({});
     cache.clear(); failed.clear(); bytes=0;
     loading=busy=true;
     message=L"Открываю документ…";
@@ -131,9 +131,8 @@ void choose(){
     if(GetOpenFileNameW(&dialog)) openFile(path.data());
 }
 void zoom(double z,double x,double y){
-    if(view.pages.empty()) return;
-    view.scale(z,x,y);
-    changing=true; SetTimer(window,1,95,nullptr);
+    if(g_documentView.pages.empty()) return;
+    g_documentView.scale(z,x,y);
     refresh();
 }
 void toggle(){
@@ -161,7 +160,7 @@ void action(int id){
         if(printing){renderer.cancelPrint();return;}
         if(choosingPrinter) return;
         choosingPrinter=true;
-        auto job=selectPrinter(window,unsigned(view.pages.size()),unsigned(i+1),name);
+        auto job=selectPrinter(window,unsigned(g_documentView.pages.size()),unsigned(i+1),name);
         choosingPrinter=false;
         if(job){
             printing=true;
@@ -171,16 +170,16 @@ void action(int id){
         return;
     }
     switch(id){
-    case Prev: case Next: view.go(i+(id==Prev?-1:1));break;
+    case Prev: case Next: g_documentView.go(i+(id==Prev?-1:1));break;
     case Minus: case Plus: case Actual:
-        zoom(id==Actual?view.dpi:view.zoom*std::pow(1.15,id==Plus?1:-1),view.vw/2,view.vh/2);break;
-    case Width: case Whole: view.fit(i,id==Whole);break;
+        zoom(id==Actual?g_documentView.dpi:g_documentView.zoom*std::pow(1.15,id==Plus?1:-1),g_documentView.vw/2,g_documentView.vh/2);break;
+    case Width: case Whole: g_documentView.fit(i,id==Whole);break;
     }
     refresh();
 }
 void toolbar(){
     buttons.clear();
-    int w=int(view.vw),mid=bar+int(view.vh)/2;
+    int w=int(g_documentView.vw),mid=bar+int(g_documentView.vh)/2;
     if(bar){
         fill({0,0,w,bar},RGB(5,8,16));
         int left=px(12);
@@ -189,14 +188,14 @@ void toolbar(){
             left+=px(width+4);
         };
         add(Open,90,L"Открыть");
-        if(!view.pages.empty()){
+        if(!g_documentView.pages.empty()){
             left+=px(10);
             add(Prev,32,L"‹");
-            add(Counter,w<px(630)?76:104,std::to_wstring(current()+1)+L" / "+std::to_wstring(view.pages.size()));
+            add(Counter,w<px(630)?76:104,std::to_wstring(current()+1)+L" / "+std::to_wstring(g_documentView.pages.size()));
             add(Next,32,L"›");
             left+=px(10);
             add(Minus,32,L"−");
-            add(Actual,68,std::to_wstring(int(std::round(100*view.zoom/view.dpi)))+L"%");
+            add(Actual,68,std::to_wstring(int(std::round(100*g_documentView.zoom/g_documentView.dpi)))+L"%");
             add(Plus,32,L"+");
             left+=px(10);
             const int f11Left=w-px(12)-px(50);
@@ -209,7 +208,7 @@ void toolbar(){
             add(Fullscreen,50,L"F11");
         }
     }
-    if(view.pages.empty()){
+    if(g_documentView.pages.empty()){
         label({0,mid-px(85),w,mid-px(30)},L"RPDF Viewer",RGB(255,255,255),true);
         int cx=w/2;
         fill({cx-px(36),mid-px(31),cx-px(12),mid-px(28)},RGB(255,51,102));
@@ -231,65 +230,138 @@ int hit(POINT p){
     return -1;
 }
 
+// Fixed resolution levels let neighbouring zoom steps share the same pixels.
+// Round up, so the finished image never needs magnification.
+Key pageLevel(int i,const Page& p,int edge){
+    double level=128;
+    while(level<edge) level*=2;
+    if(level>128 && edge<=std::floor(level/std::sqrt(2.)))
+        level=std::floor(level/std::sqrt(2.));
+    const double scale=level/std::max(p.w,p.h);
+    return {i,std::max(1,int(std::round(p.w*scale))),std::max(1,int(std::round(p.h*scale)))};
+}
+
 void paintPages(){
-    if(view.pages.empty()) return;
+    if(g_documentView.pages.empty()) return;
     ++frame;
     std::optional<Key> next;
+    std::optional<Key> ahead;
     double best=1e30;
-    auto draw=[&](const Key& k,RECT dest,double priority){
-        auto it=cache.find(k);
-        if(it==cache.end()){
-            if(!busy && priority<best && !failed.count(k)){best=priority;next=k;}
-            return false;
-        }
-        it->second.used=frame;
-        auto& img=it->second.result;
+    const int vw=int(g_documentView.vw),vh=int(g_documentView.vh);
+    const RECT viewport{0,bar,vw,bar+vh};
+    POINT focus{vw/2,bar+vh/2};
+    POINT cursor{};
+    if(GetCursorPos(&cursor) && ScreenToClient(window,&cursor) && PtInRect(&viewport,cursor))
+        focus=cursor;
+    auto request=[&](const Key& k,double priority){
+        if(!busy && priority<best && !failed.count(k)){best=priority;next=k;}
+    };
+    auto draw=[&](const Image& image,RECT dest){
+        const auto& img=image.result;
         BITMAPINFO info{};
         auto& h=info.bmiHeader;
         h.biSize=sizeof(h); h.biWidth=img.w; h.biHeight=-img.h;
         h.biPlanes=1; h.biBitCount=32; h.biCompression=BI_RGB;
-        if(!changing && !dragging && dest.right-dest.left<img.w){
-            SetStretchBltMode(canvas,HALFTONE); SetBrushOrgEx(canvas,0,0,nullptr);
+        const int dw=dest.right-dest.left,dh=dest.bottom-dest.top;
+        if(dw!=img.w || dh!=img.h){
+            SetStretchBltMode(canvas,HALFTONE);
+            SetBrushOrgEx(canvas,0,0,nullptr);
         }else SetStretchBltMode(canvas,COLORONCOLOR);
-        StretchDIBits(canvas,dest.left,dest.top,dest.right-dest.left,dest.bottom-dest.top,
-            0,0,img.w,img.h,img.data.data(),&info,DIB_RGB_COLORS,SRCCOPY);
-        return true;
+        StretchDIBits(canvas,dest.left,dest.top,dw,dh,0,0,img.w,img.h,
+                      img.data.data(),&info,DIB_RGB_COLORS,SRCCOPY);
     };
-    for(int i=view.index(0);i<int(view.pages.size());++i){
-        auto& p=view.pages[i];
-        double top=p.top*view.zoom-view.y;
-        if(top>=view.vh) break;
-        int x=int(std::round(view.left(p))),y=int(std::round(top))+bar;
-        int w=std::max(1,int(std::round(p.w*view.zoom))),h=std::max(1,int(std::round(p.h*view.zoom)));
-        if(y+h<=bar || x+w<=0 || x>=view.vw) continue;
+    for(int i=g_documentView.index(0);i<int(g_documentView.pages.size());++i){
+        const auto& p=g_documentView.pages[i];
+        const int x=int(std::round(g_documentView.left(p)));
+        const int y=int(std::round(p.top*g_documentView.zoom-g_documentView.y))+bar;
+        if(y>=bar+vh) break;
+        const int w=std::max(1,int(std::round(p.w*g_documentView.zoom)));
+        const int h=std::max(1,int(std::round(p.h*g_documentView.zoom)));
+        if(y+h<=bar || x+w<=0 || x>=vw) continue;
         RECT page{x,y,x+w,y+h};
         fill(page,RGB(255,255,255));
-        double dist=std::abs(i-current());
-        int edge=std::max(w,h);
-        // A stable low-resolution layer stays visible while zooming.
-        double previewScale=(edge<=224?224.:edge<=448?448.:900.)/std::max(p.w,p.h);
-        Key preview{i,std::max(1,int(std::round(p.w*previewScale))),std::max(1,int(std::round(p.h*previewScale)))};
-        bool shown=draw(preview,page,dist);
-        if(!shown){
-            for(int alt : {900,448,224}){
-                double f=alt/std::max(p.w,p.h);
-                Key fallback{i,std::max(1,int(std::round(p.w*f))),std::max(1,int(std::round(p.h*f)))};
-                if(draw(fallback,page,1e31)){shown=true;break;}
+        const int edge=std::max(w,h);
+        const Key level=pageLevel(i,p,edge);
+        // Warm one tile at the next level only when the visible work is done.
+        if(!busy && !printing && PtInRect(&page,focus) && bytes+size_t(tile)*tile*4<=budget
+           && g_documentView.zoom<32*g_documentView.dpi){
+            Key warm=pageLevel(i,p,std::max(level.w,level.h)+1);
+            warm.col=int(double(focus.x-x)*warm.w/w/tile);
+            warm.row=int(double(focus.y-y)*warm.h/h/tile);
+            if(!cache.count(warm) && !failed.count(warm)) ahead=warm;
+        }
+        // Share rounded boundaries between adjacent tiles to avoid gaps.
+        auto bounds=[&](const Key& k){
+            const int a=k.col*tile,b=k.row*tile;
+            auto dx=[&](int u){return x+int(std::round(double(u)*w/k.w));};
+            auto dy=[&](int v){return y+int(std::round(double(v)*h/k.h));};
+            return RECT{dx(a),dy(b),dx(a+k.tw()),dy(b+k.th())};
+        };
+        std::vector<std::pair<Key,RECT>> hits;
+        bool missing=false;
+        const int c0=int(std::max(0.,-double(x))*level.w/w/tile);
+        const int r0=int(std::max(0.,double(bar-y))*level.h/h/tile);
+        for(int row=r0;row*tile<level.h;++row){
+            Key k=level;
+            k.row=row;
+            if(bounds(k).top>=bar+vh) break;
+            for(int col=c0;col*tile<level.w;++col){
+                k.col=col;
+                RECT rect=bounds(k),visible{};
+                if(rect.left>=vw) break;
+                if(!IntersectRect(&visible,&rect,&viewport)) continue;
+                if(cache.count(k)){hits.emplace_back(k,rect);continue;}
+                missing=true;
+                double distance=std::hypot(double(std::clamp(focus.x,visible.left,visible.right)-focus.x),
+                                           double(std::clamp(focus.y,visible.top,visible.bottom)-focus.y));
+                request(k,distance+0.01*std::hypot((visible.left+visible.right)*.5-focus.x,
+                                                   (visible.top+visible.bottom)*.5-focus.y));
             }
         }
-        if(!shown){
-            RECT area{std::max(0,x),std::max(bar,y),std::min(x+w,int(view.vw)),std::min(y+h,bar+int(view.vh))};
-            label(area,failed.count(preview)?L"Ошибка страницы":L"…",RGB(107,114,128));
+        if(missing){
+            // Cover gaps with the closest cached resolution, skipping covered pixels.
+            std::vector<std::pair<double,Image*>> layers;
+            for(auto it=cache.lower_bound(Key{i});it!=cache.end() && it->first.page==i;++it){
+                const Key& k=it->first;
+                if(k.w==level.w && k.h==level.h) continue;
+                RECT visible{},rect=bounds(k);
+                if(!IntersectRect(&visible,&rect,&viewport)) continue;
+                double ratio=double(std::max(k.w,k.h))/edge;
+                if(ratio>4 || rect.right-rect.left>16384 || rect.bottom-rect.top>16384) continue;
+                layers.emplace_back(ratio<1?1/ratio:1+(ratio-1)*.12,&it->second);
+            }
+            if(!layers.empty()){
+                int saved=SaveDC(canvas);
+                std::sort(layers.begin(),layers.end(),[saved](const auto& a,const auto& b){
+                    return saved?a.first<b.first:a.first>b.first;
+                });
+                auto exclude=[&](RECT r){ExcludeClipRect(canvas,r.left,r.top,r.right,r.bottom);};
+                if(saved){
+                    IntersectClipRect(canvas,0,bar,vw,bar+vh);
+                    for(const auto& hit:hits) exclude(hit.second);
+                }
+                for(const auto& layer:layers){
+                    const Image& img=*layer.second;
+                    RECT dest=bounds(img.result.job.key);
+                    if(saved && !RectVisible(canvas,&dest)) continue;
+                    draw(img,dest);
+                    if(saved) exclude(dest);
+                }
+                if(saved) RestoreDC(canvas,saved);
+            }
+            if(layers.empty() && hits.empty()){
+                RECT area{};
+                IntersectRect(&area,&page,&viewport);
+                label(area,failed.count(level)?L"Ошибка страницы":L"…",RGB(107,114,128));
+            }
         }
-        if(edge<=900 || changing) continue;
-        int c0=std::max(0,-x/tile),r0=std::max(0,(bar-y)/tile);
-        for(int row=r0;row*tile<h && y+row*tile<bar+view.vh;++row)
-        for(int col=c0;col*tile<w && x+col*tile<view.vw;++col){
-            Key k{i,w,h,col,row};
-            int a=x+col*tile,b=y+row*tile;
-            draw(k,{a,b,a+k.tw(),b+k.th()},1000+std::hypot(a+k.tw()/2-view.vw/2,b+k.th()/2-bar-view.vh/2));
+        for(const auto& hit:hits){
+            auto& image=cache.at(hit.first);
+            image.used=frame;
+            draw(image,hit.second);
         }
     }
+    if(!next) next=ahead;
     if(next){busy=true;renderer.submit({generation,{},*next});}
 }
 void receive(){
@@ -300,8 +372,8 @@ void receive(){
         loading=false;
         message=r->error;
         if(message.empty()){
-            view.assign(std::move(r->pages));
-            view.fit(0,true);
+            g_documentView.assign(std::move(r->pages));
+            g_documentView.fit(0,true);
         }
     }else if(!r->error.empty()) failed.insert(r->job.key);
     else{
@@ -337,7 +409,7 @@ bool handleGesture(HWND hwnd,HGESTUREINFO handle){
         gesture.reset();
         return false; // DefWindowProc owns unhandled gesture handles.
     }
-    if(view.pages.empty() || (info.dwID!=GID_PAN && info.dwID!=GID_ZOOM)) return false;
+    if(g_documentView.pages.empty() || (info.dwID!=GID_PAN && info.dwID!=GID_ZOOM)) return false;
     POINT pt{info.ptsLocation.x,info.ptsLocation.y};
     ScreenToClient(hwnd,&pt);
     if(dragging){
@@ -345,11 +417,8 @@ bool handleGesture(HWND hwnd,HGESTUREINFO handle){
         if(GetCapture()==hwnd) ReleaseCapture();
     }
     auto kind=info.dwID==GID_PAN?input::Gesture::Kind::pan:input::Gesture::Kind::pinch;
-    if(gesture.update(view,kind,pt.x,pt.y-bar,double(static_cast<DWORD>(info.ullArguments)),
-                      (info.dwFlags&GF_BEGIN)!=0,(info.dwFlags&GF_END)!=0)){
-        changing=true;
-        SetTimer(hwnd,1,95,nullptr);
-    }
+    gesture.update(g_documentView,kind,pt.x,pt.y-bar,double(static_cast<DWORD>(info.ullArguments)),
+                      (info.dwFlags&GF_BEGIN)!=0,(info.dwFlags&GF_END)!=0);
     CloseGestureInfoHandle(handle);
     refresh();
     return true;
@@ -395,8 +464,8 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_DPICHANGED:{
         RECT r=*reinterpret_cast<RECT*>(lp);
-        double factor=HIWORD(wp)/(96.*view.dpi);
-        view.zoom*=factor; view.x*=factor; view.y*=factor;
+        double factor=HIWORD(wp)/(96.*g_documentView.dpi);
+        g_documentView.zoom*=factor; g_documentView.x*=factor; g_documentView.y*=factor;
         SetWindowPos(hwnd,nullptr,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOZORDER|SWP_NOACTIVATE);
         resize();return 0;
     }
@@ -427,14 +496,12 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         windowState::save(hwnd,full?&placement:nullptr,wasMaximized);
         break;
     case ready: receive();return 0;
-    case WM_TIMER:
-        KillTimer(hwnd,1); changing=false;refresh();return 0;
     case WM_GESTURE:
         if(handleGesture(hwnd,reinterpret_cast<HGESTUREINFO>(lp))) return 0;
         break;
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL:{
-        if(view.pages.empty()) return 0;
+        if(g_documentView.pages.empty()) return 0;
         INPUT_MESSAGE_SOURCE source{};
         const bool pad=GetCurrentInputMessageSource(&source) && source.deviceType==IMDT_TOUCHPAD;
         const auto keys=GET_KEYSTATE_WPARAM(wp);
@@ -443,23 +510,23 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         const double n=GET_WHEEL_DELTA_WPARAM(wp)/double(WHEEL_DELTA);
         if(mode==input::Wheel::zoom){
             ScreenToClient(hwnd,&pt);
-            zoom(view.zoom*std::pow(1.15,n),pt.x,std::max(0L,pt.y-bar));
+            zoom(g_documentView.zoom*std::pow(1.15,n),pt.x,std::max(0L,pt.y-bar));
         }else{
-            if(mode==input::Wheel::horizontal) view.pan(-n*px(110),0);
-            else view.pan(0,n*px(110));
+            if(mode==input::Wheel::horizontal) g_documentView.pan(-n*px(110),0);
+            else g_documentView.pan(0,n*px(110));
             refresh();
         }
         return 0;
     }
     case WM_LBUTTONDBLCLK:
-        if(pt.y>=bar && !view.pages.empty()) action(Whole);
+        if(pt.y>=bar && !g_documentView.pages.empty()) action(Whole);
         else action(hit(pt));
         return 0;
     case WM_LBUTTONDOWN: case WM_MBUTTONDOWN:{
         int id=hit(pt);
         if(id>=0){action(id);return 0;}
-        if(pt.y>=bar && !view.pages.empty()){
-            dragging=true;last=pt;SetCapture(hwnd);
+        if(pt.y>=bar && !g_documentView.pages.empty()){
+            dragging=true;g_lastDragPoint=pt;SetCapture(hwnd);
             SetCursor(LoadCursorW(nullptr,IDC_SIZEALL));
         }
         return 0;
@@ -470,7 +537,7 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     case WM_MOUSEMOVE:
         if(dragging){
-            view.pan(pt.x-last.x,pt.y-last.y);last=pt;
+            g_documentView.pan(pt.x-g_lastDragPoint.x,pt.y-g_lastDragPoint.y);g_lastDragPoint=pt;
             refresh();
         }else if(hover!=hit(pt)){
             hover=hit(pt);refresh();
@@ -481,7 +548,7 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_SETCURSOR:
         if(LOWORD(lp)==HTCLIENT){
             GetCursorPos(&pt); ScreenToClient(hwnd,&pt);
-            bool hand=hit(pt)>=0 || (pt.y>=bar && !view.pages.empty());
+            bool hand=hit(pt)>=0 || (pt.y>=bar && !g_documentView.pages.empty());
             SetCursor(LoadCursorW(nullptr,dragging?IDC_SIZEALL:(hand?IDC_HAND:IDC_ARROW)));return TRUE;
         }
         break;
@@ -490,17 +557,17 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         if(wp=='P' && ctrl){if(!printing && !(lp & (1L<<30))) action(PrintFile);return 0;}
         if(wp=='O' && ctrl){choose();return 0;}
         if(wp==VK_F11 || (wp==VK_ESCAPE && full)){toggle();return 0;}
-        if(view.pages.empty()) break;
+        if(g_documentView.pages.empty()) break;
         switch(wp){
-        case VK_LEFT: view.pan(px(80),0);break;
-        case VK_RIGHT: view.pan(-px(80),0);break;
-        case VK_UP: view.pan(0,px(80));break;
-        case VK_DOWN: view.pan(0,-px(80));break;
+        case VK_LEFT: g_documentView.pan(px(80),0);break;
+        case VK_RIGHT: g_documentView.pan(-px(80),0);break;
+        case VK_UP: g_documentView.pan(0,px(80));break;
+        case VK_DOWN: g_documentView.pan(0,-px(80));break;
         case VK_PRIOR: action(Prev);break;
         case VK_NEXT: action(Next);break;
-        case VK_SPACE: view.pan(0,-view.vh*0.9);break;
-        case VK_HOME: view.y=-px(16);view.constrain();break;
-        case VK_END: view.y=view.height*view.zoom;view.constrain();break;
+        case VK_SPACE: g_documentView.pan(0,-g_documentView.vh*0.9);break;
+        case VK_HOME: g_documentView.y=-px(16);g_documentView.constrain();break;
+        case VK_END: g_documentView.y=g_documentView.height*g_documentView.zoom;g_documentView.constrain();break;
         case VK_ADD: case VK_OEM_PLUS: action(Plus);break;
         case VK_SUBTRACT: case VK_OEM_MINUS: action(Minus);break;
         case '0': action(Whole);break;
@@ -513,14 +580,14 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_PAINT:{
         PAINTSTRUCT ps{};
         auto dc=BeginPaint(hwnd,&ps);
-        int w=int(view.vw),h=int(view.vh)+bar;
+        int w=int(g_documentView.vw),h=int(g_documentView.vh)+bar;
         fill({0,0,w,h},RGB(10,14,23));
         paintPages();toolbar();
         BitBlt(dc,0,0,w,h,canvas,0,0,SRCCOPY);
         EndPaint(hwnd,&ps);return 0;
     }
     case WM_DESTROY:
-        SelectObject(canvas,original);DeleteObject(buffer);DeleteDC(canvas);
+        SelectObject(canvas,original);DeleteObject(g_backBitmap);DeleteDC(canvas);
         DeleteObject(normal);DeleteObject(title);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
