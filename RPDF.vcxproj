@@ -58,7 +58,6 @@
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Input.h" />
     <None Include="Tests.cpp" />
-    <None Include="README.html" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
